@@ -1,7 +1,10 @@
 Hi, I'm Labib. Second year Computer Science undergrad student. Currently exploring AI/ML and doing hackathons.
 
 
-![Metrics](github-metrics.svg?v=3)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="profile-card-dark.svg">
+  <img src="profile-card-light.svg" alt="My GitHub stats and most used languages" width="100%">
+</picture>
  
 
 
