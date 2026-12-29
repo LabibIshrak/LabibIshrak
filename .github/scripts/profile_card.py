@@ -75,7 +75,7 @@ def ask(token, query, **variables):
         print("GitHub reported:", ", ".join(sorted({str(e.get("type", "unknown")) for e in errors})))
     user = (body.get("data") or {}).get("user")
     if not user:
-        raise SystemExit("GitHub API returned no user data")
+        raise SystemExit("GitHub API returned no user data (" + ", ".join(sorted({str(e.get("type", "unknown")) for e in errors})) + ")")
     return user
 
 
@@ -242,4 +242,16 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except SystemExit as stop:
+        if isinstance(stop.code, str):
+            print(f"::error::{stop.code}")  # shown on the run's summary page
+            raise SystemExit(1)
+        raise
+    except Exception as error:  # type and line only: messages could name private repositories
+        trace = error.__traceback__
+        while trace.tb_next:
+            trace = trace.tb_next
+        print(f"::error::{type(error).__name__} at line {trace.tb_lineno}")
+        raise SystemExit(1)
