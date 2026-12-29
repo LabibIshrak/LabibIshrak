@@ -7,5 +7,5 @@ Hi, I'm Labib. Second year Computer Science undergrad student. Currently explori
 
 # Recent Projects
 
-1. [songket](https://github.com/LabibIshrak/songket) - July Hackathon Winner. P2P Decentralized Mesh Communication Application.
-2. [tewtorify](https://github.com/LabibIshrak/tewtorify) - A Community Driven Tution Matching Platform for Pabna.
+1. [Lunar Lifeline](https://github.com/LabibIshrak/lunar-life) - NASA Space Apps Challenge 2026. A Mars mission game for kids, built on real NASA data, in English and Bangla. [Play it here](https://nasa-hack-26.pages.dev).
+2. [Songket](https://github.com/LabibIshrak/songket) - July Hackathon 2026 Winner. P2P Decentralized Mesh Communication Application.
