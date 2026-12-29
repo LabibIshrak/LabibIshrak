@@ -17,7 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Draw the card
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          # Personal token so private organisation repositories count; public data only without it
+          CARD_TOKEN: ${{ secrets.METRICS_TOKEN || github.token }}
         run: python3 .github/scripts/profile_card.py
       - name: Save it if it changed
         run: |

@@ -1,12 +1,17 @@
 """Draw the profile card (stats + languages) as a dark and a light SVG.
 
-Runs in GitHub Actions with the built-in GITHUB_TOKEN and counts public data only.
+Counts your own repositories, plus organisation and shared ones you have commits in.
+Private repositories need a personal token (the METRICS_TOKEN secret); without that
+secret only public data is counted. This job's logs are public, so never print
+repository names here.
 Preview locally with saved data: python profile_card.py --data sample.json --out DIR
 """
 import argparse
 import datetime as dt
 import json
 import os
+import time
+import urllib.error
 import urllib.request
 from html import escape
 from pathlib import Path
@@ -14,6 +19,8 @@ from pathlib import Path
 USER = "LabibIshrak"
 # Forks are skipped, except team projects that live here as forks.
 TEAM_FORKS = {"Songket", "tewtorify"}
+# Copies GitHub does not link as forks: skip the first when the second is counted.
+SAME_PROJECT = {"LabibIshrak/lunar-life": "BinaryBandits-Hackathon/lunar-lifeline"}
 TOP = 6  # languages shown by name; the rest become "Other"
 
 # Each language keeps its own colour: (dark, light)
@@ -32,38 +39,86 @@ THEMES = {
     "light": dict(i=1, bg="#ffffff", line="#d1d9e0", ink="#1f2328", soft="#59636e", idle="#e6eaef", other="#8c959f"),
 }
 
-QUERY = """query($login: String!) { user(login: $login) {
+USER_QUERY = """query($login: String!) { user(login: $login) { id
   contributionsCollection { contributionCalendar { totalContributions
-    weeks { contributionDays { date contributionCount } } } }
-  repositories(first: 100, ownerAffiliations: OWNER, privacy: PUBLIC) { nodes {
-    name isFork languages(first: 50, orderBy: {field: SIZE, direction: DESC}) {
-      edges { size node { name } } } } } } }"""
+    weeks { contributionDays { date contributionCount } } } } } }"""
+
+REPO_QUERY = """query($login: String!, $id: ID!, $after: String) { user(login: $login) {
+  repositories(first: 25, after: $after,
+      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+    pageInfo { hasNextPage endCursor }
+    nodes { nameWithOwner name isFork owner { login } parent { nameWithOwner }
+      defaultBranchRef { target { ... on Commit { history(author: {id: $id}) { totalCount } } } }
+      languages(first: 50, orderBy: {field: SIZE, direction: DESC}) {
+        edges { size node { name } } } } } } }"""
+
+
+def ask(token, query, **variables):
+    request = urllib.request.Request(
+        "https://api.github.com/graphql",
+        json.dumps({"query": query, "variables": {"login": USER, **variables}}).encode(),
+        {"Authorization": f"Bearer {token}", "User-Agent": "profile-card"},
+    )
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                body = json.load(response)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code == 401:
+                raise SystemExit("GitHub rejected the token. Create a new one and update the METRICS_TOKEN secret.")
+            if error.code < 500 or attempt == 2:
+                raise SystemExit(f"GitHub API returned HTTP {error.code}")
+            time.sleep(5)
+    errors = body.get("errors") or []
+    if errors:  # error text can name private organisations, so log the kinds only
+        print("GitHub reported:", ", ".join(sorted({str(e.get("type", "unknown")) for e in errors})))
+    user = (body.get("data") or {}).get("user")
+    if not user:
+        raise SystemExit("GitHub API returned no user data")
+    return user
+
+
+def commits(repo):
+    target = (repo["defaultBranchRef"] or {}).get("target") or {}
+    return (target.get("history") or {}).get("totalCount", 0)
+
+
+def choose(repos):
+    """Keep own repositories and shared ones with the user's commits, each project once."""
+    kept = {}
+    for repo in filter(None, repos):
+        mine = repo["owner"]["login"].lower() == USER.lower()
+        if mine and repo["isFork"] and repo["name"] not in TEAM_FORKS:
+            continue
+        if mine or commits(repo):
+            kept[repo["nameWithOwner"].lower()] = repo
+    same = {copy.lower(): original.lower() for copy, original in SAME_PROJECT.items()}
+    return [repo for key, repo in kept.items()
+            if ((repo["parent"] or {}).get("nameWithOwner") or "").lower() not in kept
+            and same.get(key) not in kept]
 
 
 def fetch(token):
-    request = urllib.request.Request(
-        "https://api.github.com/graphql",
-        json.dumps({"query": QUERY, "variables": {"login": USER}}).encode(),
-        {"Authorization": f"Bearer {token}", "User-Agent": "profile-card"},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        body = json.load(response)
-    if body.get("errors") or not (body.get("data") or {}).get("user"):
-        raise SystemExit(f"GitHub API error: {body.get('errors')}")
-    user = body["data"]["user"]
+    user = ask(token, USER_QUERY)
     calendar = user["contributionsCollection"]["contributionCalendar"]
-    languages, repos = {}, 0
-    for repo in user["repositories"]["nodes"]:
-        if repo["isFork"] and repo["name"] not in TEAM_FORKS:
-            continue
-        repos += 1
+    found, after = [], None
+    while True:
+        page = ask(token, REPO_QUERY, id=user["id"], after=after)["repositories"]
+        found += page["nodes"]
+        if not page["pageInfo"]["hasNextPage"]:
+            break
+        after = page["pageInfo"]["endCursor"]
+    repos = choose(found)
+    languages = {}
+    for repo in repos:
         for edge in repo["languages"]["edges"]:
             name = edge["node"]["name"]
             languages[name] = languages.get(name, 0) + edge["size"]
     return {
         "total": calendar["totalContributions"],
         "days": [[d["date"], d["contributionCount"]] for w in calendar["weeks"] for d in w["contributionDays"]],
-        "repos": repos,
+        "repos": len(repos),
         "languages": languages,
     }
 
@@ -117,7 +172,7 @@ def draw(data, theme):
     # Supporting stats
     active = sum(1 for _, count in days if count)
     streak = longest_streak(days)
-    stats = [(active, "active days"), (f"{streak} day{'s' if streak != 1 else ''}", "longest streak"), (data["repos"], "public repos")]
+    stats = [(active, "active days"), (f"{streak} day{'s' if streak != 1 else ''}", "longest streak"), (data["repos"], "repositories")]
     for x, (value, label) in zip((40, 138, 262), stats):
         text(x, 178, value, 24, t["ink"], 600)
         text(x, 199, label, 14)
@@ -179,7 +234,7 @@ def main():
     if args.data:
         data = json.loads(Path(args.data).read_text(encoding="utf-8"))
     else:
-        data = fetch(os.environ["GITHUB_TOKEN"])
+        data = fetch(os.environ["CARD_TOKEN"])
     for theme in THEMES:
         path = Path(args.out) / f"profile-card-{theme}.svg"
         path.write_text(draw(data, theme), encoding="utf-8", newline="\n")
